@@ -27,7 +27,7 @@ expectations: v1 will sound like a toddler reading a script badly, and that's fi
 ## repo
 
 - remote: https://github.com/zmsciences/radium (mason's). twin needs push access from mason before anything gets pushed.
-- local repo is on `master` with one commit. default branch name not decided yet (match whatever the github repo uses).
+- default branch is `master` (decided, don't rename it to `main`). PR branches merge into `master`.
 
 ## decided plan
 
