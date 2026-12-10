@@ -77,7 +77,7 @@ notes:
 
 | #       | PR                                                   | status      |
 | ------- | ---------------------------------------------------- | ----------- |
-| 0       | scaffold + data download script                      | not started |
+| 0       | scaffold + data download script                      | attempted, not finished |
 | 1       | char-level tokenizer + get_batch                     | not started |
 | 2       | single-head causal self-attention                    | not started |
 | 3       | Block (multi-head attn + MLP + LayerNorm + residual) | not started |
