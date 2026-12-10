@@ -1,0 +1,105 @@
+# Radium
+
+## rules (read these first)
+
+small PRs, one piece at a time (tokenizer, then attention, then training loop). no 2000 line dumps
+every PR explains what it does and why, with tensor shapes in the comments
+nothing gets merged until one of you can explain it back without asking the agent
+no nn.Transformer or huggingface shortcuts, build attention from the basic torch ops so you can see it
+
+the agent stops after each PR and waits for me
+
+- "me" = whoever is running the agent right now (twin or mason). stop and wait for that person.
+- "one of you" = twin or mason. the point of the project is that both humans understand every line.
+
+## what this is
+
+a tiny decoder-only transformer (GPT-style), built from basic torch ops and trained from scratch on TinyStories. it's a learning project: understanding how it works mechanically matters more than speed or score.
+
+expectations: v1 will sound like a toddler reading a script badly, and that's fine. the long-term goal is to keep improving it over time (more data, bigger config, better tokenizer, eventually finetuning) until it can sort of hold a conversation. no deadline on that.
+
+## contributors
+
+- twin: main pc is void linux with an RTX 4060 Ti 16GB, which is what the full training runs happen on.
+- mason (he/him): currently uses Codex, not Claude, so don't assume any Claude-specific tooling (CLAUDE.md, MCP servers, memory) on his side. hardware unknown (laptop or pc), assume no GPU.
+- this file is the shared context for every agent on the project (Claude Code, Codex, whatever), so keep it up to date (see "keeping this file current").
+
+## repo
+
+- remote: https://github.com/zmsciences/radium (mason's). twin needs push access from mason before anything gets pushed.
+- local repo is on `master` with one commit. default branch name not decided yet (match whatever the github repo uses).
+
+## decided plan
+
+- dataset: TinyStories, raw .txt pulled with curl (not the `datasets` lib). develop on a ~10MB slice, full set only for the final run
+- target config: vocab 4096 (own byte-level BPE), ctx 256, d_model 256, 8 heads, 6 layers, about 6-7M params
+- allowed "basic ops": nn.Linear, nn.Embedding, F.cross_entropy, normal torch tensor ops. not allowed: nn.Transformer, nn.MultiheadAttention, F.scaled_dot_product_attention, anything from huggingface. if unsure, ask before using it
+- everything through PR 6 must run on CPU with the 10MB dev slice, so mason can test without a GPU. device is picked automatically: cuda, then mps, then cpu. never hardcode `.cuda()`
+- rough memory: weights are ~26MB in fp32, but training (grads + AdamW state + activations + torch itself) needs a few hundred MB to ~1-2GB of RAM depending on batch size. fine on any normal laptop, just slow on CPU
+
+## training data + pipeline
+
+source: https://huggingface.co/datasets/roneneldan/TinyStories (download URLs are `.../resolve/main/<file>`)
+
+- use `TinyStoriesV2-GPT4-train.txt` (2.23GB) and `TinyStoriesV2-GPT4-valid.txt` (22.5MB). V2 is GPT-4 stories only. V1 (`TinyStories-train.txt`) mixes in lower quality GPT-3.5 stories, don't use it
+- stories are separated by `<|endoftext|>` on its own line. it becomes ONE special token id, never 13 separate chars
+- dev slice: first ~10MB of train (cut at a story boundary) + ~1MB of valid. full files only for the final run
+- val split = the official valid file, never train on it
+
+pipeline (shapes: B = batch, T = context, C = d_model, V = vocab):
+
+```
+1. curl -> data/raw/*.txt                       gitignored, never committed
+2. tokenize once -> data/train.bin, data/val.bin
+   flat uint16 array on disk (vocab 4096 < 65536)
+3. np.memmap the .bin                           no loading GBs into RAM
+4. get_batch(split): B random offsets i
+     x = data[i   : i+T]     (B, T) int64
+     y = data[i+1 : i+T+1]   (B, T) int64       y is x shifted left by one
+5. model: x (B,T) -> tok emb + pos emb (B,T,C) -> blocks (B,T,C) -> LayerNorm -> Linear -> logits (B,T,V)
+6. loss = F.cross_entropy(logits.view(B*T, V), y.view(B*T))  -> scalar
+7. backward, clip grad norm 1.0, AdamW step, lr warmup then cosine decay
+8. every N steps: val loss on a few batches under no_grad, log it, save checkpoint
+   (model + optimizer + config + step + tokenizer)
+9. sampling: prompt -> logits at last position -> softmax(logits / temp) -> top-k -> sample
+   -> append -> repeat until <|endoftext|> or max length
+```
+
+notes:
+- windows can cross story boundaries on purpose. the model learns that `<|endoftext|>` means "new story", which is also how sampling knows when to stop
+- sanity check: loss at init should be about ln(V) (~8.3 for V=4096). if not, something is broken
+- the dev slice will overfit fast. that's expected and proves the loop works
+- BPE (PR 7): train merges on a ~50MB sample, not the full 2GB (pure python would take forever). then encode the full set once (slow in python, possible C side quest)
+- scale: full V2 is roughly 500-600M tokens at vocab 4096 (~1.2GB as uint16). ~20 tokens/param means 7M params wants ~140M tokens, so one epoch is plenty, no repeats. ballpark one hour or two on the 4060 Ti
+- twin's GPUs are separate cards (16GB + 6GB), not one pool. one run per card; the 2060 can run a second experiment in parallel
+
+## PR order
+
+| #       | PR                                                   | status      |
+| ------- | ---------------------------------------------------- | ----------- |
+| 0       | scaffold + data download script                      | not started |
+| 1       | char-level tokenizer + get_batch                     | not started |
+| 2       | single-head causal self-attention                    | not started |
+| 3       | Block (multi-head attn + MLP + LayerNorm + residual) | not started |
+| 4       | full model + loss                                    | not started |
+| 5       | training loop                                        | not started |
+| 6       | sampling / talk.py                                   | not started |
+| 7       | byte-level BPE tokenizer from scratch                | not started |
+| 8       | full run (bf16, maybe torch.compile)                 | not started |
+| later   | Q/A or chat finetune (TinyStories-Instruct first)    | long-term   |
+
+statuses: "not started", "attempted, not finished", "finished". only mark something finished after a human says it is. never assume.
+
+## open decisions
+
+- twin waiting on push access to zmsciences/radium from mason
+- who takes which PR. suggestion: alternate PRs, and the person who didn't write one explains it back before merge
+
+## writing style for project text
+
+- no em dashes in code comments, commit messages, PR descriptions, or docs
+- tensor shapes in comments like `# (B, T, C)` where B = batch, T = time/context, C = channels/d_model
+
+## keeping this file current
+
+after each PR (or any decision), the agent updates the PR table and "open decisions" here, in the same PR. if your agent has the `brain` MCP server (twin's obsidian vault), also update the `radium` note there. if it doesn't, just this file is fine, twin will sync it.

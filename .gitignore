@@ -1,2 +1,11 @@
-AGENTS.md
 CLAUDE.md
+
+# data + training outputs, never commit these
+data/
+checkpoints/
+*.bin
+*.pt
+
+# python
+__pycache__/
+.venv/
