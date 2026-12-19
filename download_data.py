@@ -40,16 +40,19 @@ OUT_DIR = os.path.join(ROOT, "data", "raw")
 
 
 def fetch(url, dst, max_bytes=None):
-    """stream url into dst. if max_bytes is set, only download bytes [0, max_bytes)."""
+    """stream url into dst. if max_bytes is set, only download bytes [0, max_bytes).
+    raises if the connection drops before every expected byte arrived."""
     req = urllib.request.Request(url)
     if max_bytes is not None:
         # Range is inclusive on both ends: bytes=0-99 is 100 bytes
         req.add_header("Range", f"bytes=0-{max_bytes - 1}")
 
-    tmp = dst + ".part"
     got = 0
-    with urllib.request.urlopen(req) as resp, open(tmp, "wb") as f:
-        total = max_bytes if max_bytes is not None else int(resp.headers.get("Content-Length", 0))
+    with urllib.request.urlopen(req) as resp, open(dst, "wb") as f:
+        # how many bytes the server says it is sending
+        total = int(resp.headers["Content-Length"])
+        if max_bytes is not None:
+            total = min(total, max_bytes)
         while True:
             chunk = resp.read(CHUNK)
             if not chunk:
@@ -64,9 +67,8 @@ def fetch(url, dst, max_bytes=None):
             if max_bytes is not None and got >= max_bytes:
                 break
     print()
-    # rename only once the download is complete, so a killed run never leaves
-    # a file that looks finished
-    os.replace(tmp, dst)
+    if got != total:
+        raise OSError(f"download cut short: got {got} of {total} bytes, run it again")
 
 
 def trim(path, cut_head, cut_tail):
@@ -105,14 +107,18 @@ def main():
 
         max_bytes = None if args.full else DEV_BYTES[split]
         print(f"{split}: {fname} -> {dst}")
-        fetch(BASE_URL + fname, dst, max_bytes)
+        # do all the work on a .part file. it only gets the real name at the very end,
+        # so if the real name exists, the file is complete AND trimmed
+        tmp = dst + ".part"
+        fetch(BASE_URL + fname, tmp, max_bytes)
 
         # full train is 2.23GB, don't load that into RAM just to trim it.
         # it starts on a clean story and a partial story at the very end doesn't matter
-        if args.full and split == "train":
-            continue
-        n_stories = trim(dst, cut_head=(split == "val"), cut_tail=not args.full)
-        print(f"  {os.path.getsize(dst) / 1e6:.1f} MB, {n_stories} stories")
+        if not (args.full and split == "train"):
+            n_stories = trim(tmp, cut_head=(split == "val"), cut_tail=not args.full)
+            print(f"  {os.path.getsize(tmp) / 1e6:.1f} MB, {n_stories} stories")
+
+        os.replace(tmp, dst)
 
 
 if __name__ == "__main__":
