@@ -62,3 +62,15 @@ python train.py --d-model 128 --n-heads 4 --n-layers 3 --ctx 128 --batch 16
 ```
 
 `python test_train.py` checks the training loop itself.
+
+## without python
+
+`esp32/` has a small C++ engine that runs the trained model with no libraries. it's made for an ESP32-S3, but it runs on a PC too:
+
+```sh
+python export_q8.py              # checkpoints/latest.pt -> checkpoints/radium.bin, int8, about 7MB
+c++ -std=c++17 -O3 -march=native -ffast-math -o radium_pc esp32/pc_main.cpp esp32/radium.cpp
+./radium_pc checkpoints/radium.bin "Once upon a time"
+```
+
+`python test_esp32.py` checks that it gives the same answers as the python version.
