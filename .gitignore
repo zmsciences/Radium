@@ -9,3 +9,6 @@ checkpoints/
 # python
 __pycache__/
 .venv/
+
+# compiled engine
+radium_pc

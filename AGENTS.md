@@ -95,8 +95,9 @@ notes:
 | 5       | training loop                                        | merged, waiting for a human to call it finished |
 | 6       | sampling / talk.py (lives in the Amethyst repo)      | merged, waiting for a human to call it finished |
 | 7       | byte-level BPE tokenizer from scratch                | merged, waiting for a human to call it finished |
-| 8       | full run (bf16, no torch.compile)                    | attempted, not finished |
-| 9       | ESP32-S3 build: int8 export + C++ engine             | not started |
+| 8       | full run (bf16, no torch.compile)                    | merged, waiting for a human to call it finished |
+| 9       | int8 export + C++ engine, tested on a PC             | attempted, not finished |
+| 10      | ESP32-S3 firmware around that engine                 | not started |
 | later   | Q/A or chat finetune (TinyStories-Instruct first)    | long-term   |
 
 statuses: "not started", "attempted, not finished", "finished". only mark something finished after a human says it is. never assume.
@@ -105,9 +106,21 @@ statuses: "not started", "attempted, not finished", "finished". only mark someth
 
 `checkpoints/latest.pt`, a torch.save of a dict: format_version, config, model, tokenizer, step, train_loss, val_loss, optimizer. it has to load with `weights_only=True`. Amethyst (the web UI, separate repo) reads it too, so bump `FORMAT_VERSION` in train.py and update Amethyst if the layout changes. "tokenizer" is whatever `tok.spec()` returns, and `tokenizer.from_spec` turns it back into a tokenizer.
 
+## ESP32-S3 engine (`esp32/`, `export_q8.py`)
+
+- `python export_q8.py` writes `checkpoints/radium.bin` (7.05MB, int8, one scale per row). the layout is described at the top of that file, and `radium_open` in `esp32/radium.cpp` has to read it in the same order
+- the engine is plain C++ with no libraries and no malloc. it lives in this repo because it has to match `model.py` exactly, and `test_esp32.py` compares the two
+- val loss: float32 1.3434, int8 1.3437, 4 bit 1.40 to 1.47. so int8 it is
+- memory on the board: weights stay in flash, 3.15MB for the kv cache (PSRAM), 25KB for everything else (internal RAM)
+- the engine stops after ctx (256) tokens, it doesn't slide the window like Amethyst does
+
+## results
+
+- the full run (2026-12-21): 34,380 steps on a RunPod RTX 4090, about 35 minutes, train loss 1.336, val loss 1.333. checkpoints aren't in git, twin has the file
+
 ## open decisions
 
-- where the ESP32-S3 code lives (this repo or its own). target: 16MB flash, 8MB PSRAM, int8 weights (about 6.9MB), try 4 bit only if int8 is too slow
+- which ESP32-S3 board. it needs 16MB flash and 8MB PSRAM (N16R8)
 - Uranium, a second, bigger model after this one (heavier element = bigger model): same code, trained on normal english, then on example conversations. RunPod GPU idea: RTX 5090
 - who takes which PR. suggestion: alternate PRs, and the person who didn't write one explains it back before merge
 
