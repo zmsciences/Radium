@@ -28,7 +28,7 @@ python download_data.py --full   # full set: 2.23GB train + 22.5MB val (only nee
 files land in `data/raw/`, which is gitignored. then turn the dev slice into token ids:
 
 ```sh
-python prepare_data.py           # writes data/train_dev.bin, data/val_dev.bin, data/tokenizer.json
+python prepare_data.py           # builds the tokenizer and writes data/*_dev.bin (--full for the full set)
 python test_data.py              # quick checks, prints "all good"
 ```
 
@@ -43,11 +43,11 @@ python test_model.py
 ## training
 
 ```sh
-python train.py                  # about 10 minutes on an RTX 4060 Ti
+python train.py                  # about 4 minutes on an RTX 4060 Ti
 python train.py --resume         # continue after a stop
 ```
 
-ctrl+c saves before it quits. the result goes to `checkpoints/latest.pt`. "val" is the number to watch: how wrong the model is on stories it never trained on. lower is better, about 4.4 means it's guessing blindly.
+ctrl+c saves before it quits. the result goes to `checkpoints/latest.pt`. "val" is the number to watch: how wrong the model is on stories it never trained on. lower is better, about 8.3 means it's guessing blindly.
 
 no GPU? train a smaller one:
 

@@ -1,49 +1,87 @@
 """
-prepare_data.py: tokenize the dev slice once and save it as raw numbers.
+prepare_data.py: builds the tokenizer, then saves the stories as raw numbers.
 
-    python download_data.py    (first, gets the text)
-    python prepare_data.py
+    python prepare_data.py           dev slice, takes seconds
+    python prepare_data.py --full    the full set, needs `python download_data.py --full` first
 
-in:   data/raw/train_dev.txt    data/raw/val_dev.txt
-out:  data/train_dev.bin        data/val_dev.bin        data/tokenizer.json
+in:   data/raw/train_dev.txt, val_dev.txt        (--full: train.txt, val.txt)
+out:  data/train_dev.bin, val_dev.bin            (--full: train.bin, val.bin)
+      data/tokenizer.json
 
 a .bin file has no header, it's just `uint16_t tokens[N]` dumped to disk.
-uint16 because ids fit in 0..65535 (we have ~85 now, 4096 with BPE later).
-
-dev slice only. the full 2.23GB set gets encoded with BPE in PR 7, not with characters.
+uint16 because ids fit in 0..65535, and we only have 4096.
 """
 
+import argparse
 import os
 
 import numpy as np
 
-from tokenizer import CharTokenizer
+import tokenizer
+from dataset import DATA_DIR
 
-ROOT = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(ROOT, "data")
+VOCAB_SIZE = 4096
+# BPE learns its merges from the first 10 MiB. that's exactly the dev slice, so dev and full end up
+# with the same tokenizer. more text barely helps: going from 5 to 10 MiB saved 0.2% of the tokens
+SAMPLE_BYTES = 10 * 1024 * 1024
+BLOCK_CHARS = 16 * 1024 * 1024  # how much text to encode at once
 
 
-def read_text(name):
+def read_sample(path):
+    """the first 10 MiB, cut after the last complete story."""
+    with open(path, "rb") as f:
+        data = f.read(SAMPLE_BYTES)
+    eot = tokenizer.EOT.encode()
+    return data[: data.rindex(eot) + len(eot)].decode("utf-8")
+
+
+def encode_file(tok, src, dst):
+    """text file -> .bin, one block at a time so a 2GB file doesn't need 2GB of RAM. returns N."""
+    n_tokens = 0
+    rest = ""  # the unfinished story at the end of the last block
+    tmp = dst + ".part"  # renamed when complete, like in download_data.py
     # newline="" stops python from touching line endings, so the text is exactly what's on disk
-    with open(os.path.join(DATA_DIR, "raw", name), encoding="utf-8", newline="") as f:
-        return f.read()
+    with open(src, encoding="utf-8", newline="") as f, open(tmp, "wb") as out:
+        while True:
+            block = f.read(BLOCK_CHARS)
+            text = rest + block
+            # only cut right after a separator, so a block border never splits a word in two
+            cut = text.rfind(tokenizer.EOT) + len(tokenizer.EOT) if tokenizer.EOT in text else 0
+            if not block:
+                cut = len(text)  # end of the file, take everything that's left
+            text, rest = text[:cut], text[cut:]
+            ids = np.array(tok.encode(text), dtype=np.uint16)  # (tokens in this block,)
+            ids.tofile(out)
+            n_tokens += len(ids)
+            if not block:
+                break
+    os.replace(tmp, dst)
+    return n_tokens
 
 
-def main():
-    train_text = read_text("train_dev.txt")
-    val_text = read_text("val_dev.txt")
+def main(argv=None):
+    p = argparse.ArgumentParser(description="turn the stories into token ids")
+    p.add_argument("--full", action="store_true", help="the full files instead of the dev slice")
+    suffix = "" if p.parse_args(argv).full else "_dev"
 
-    # the table is built from train only. val is supposed to be text the model has never seen,
+    def raw(split):
+        return os.path.join(DATA_DIR, "raw", f"{split}{suffix}.txt")
+
+    for split in ("train", "val"):
+        if not os.path.exists(raw(split)):
+            raise SystemExit(f"{raw(split)} is missing, run download_data.py{'' if suffix else ' --full'} first")
+
+    # built from train only. val is supposed to be text the model has never seen,
     # so nothing about it is allowed to leak into the setup
-    tok = CharTokenizer.from_text(train_text)
-    tok.save(os.path.join(DATA_DIR, "tokenizer.json"))
+    print("learning the merges...")
+    tok = tokenizer.BPETokenizer.train(read_sample(raw("train")), VOCAB_SIZE)
+    tokenizer.save(tok, os.path.join(DATA_DIR, "tokenizer.json"))
     print(f"vocab size: {tok.vocab_size}")
 
-    for name, text in (("train_dev", train_text), ("val_dev", val_text)):
-        ids = np.array(tok.encode(text), dtype=np.uint16)  # (N,)
-        path = os.path.join(DATA_DIR, f"{name}.bin")
-        ids.tofile(path)
-        print(f"{path}: {len(ids):,} tokens, {os.path.getsize(path) / 1e6:.1f} MB")
+    for split in ("train", "val"):
+        dst = os.path.join(DATA_DIR, f"{split}{suffix}.bin")
+        n = encode_file(tok, raw(split), dst)
+        print(f"{dst}: {n:,} tokens, {os.path.getsize(dst) / 1e6:.1f} MB")
 
 
 if __name__ == "__main__":
