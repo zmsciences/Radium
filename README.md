@@ -31,3 +31,11 @@ files land in `data/raw/`, which is gitignored. then turn the dev slice into tok
 python prepare_data.py           # writes data/train_dev.bin, data/val_dev.bin, data/tokenizer.json
 python test_data.py              # quick checks, prints "all good"
 ```
+
+## model
+
+`model.py` is being built one PR at a time. check it with:
+
+```sh
+python test_model.py
+```
