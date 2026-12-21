@@ -39,7 +39,7 @@ expectations: v1 will sound like a toddler reading a script badly, and that's fi
 
 ## where training runs (2026-12-20)
 
-- the full run (PR 8) happens on a rented RunPod GPU. pick: 1x RTX 4090 (24GB), $0.89/hr on runpod.io/pricing on 2026-12-20. one GPU only, the model is far too small to need more
+- big runs happen on a rented RunPod GPU. Radium's full run (PR 8) is small enough to also do on the 4060 Ti. pick: 1x RTX 4090 (24GB), $0.89/hr on runpod.io/pricing on 2026-12-20. one GPU only, the model is far too small to need more
 - everything before that (dev slice, debugging) runs locally, so we don't pay for a server while fixing bugs
 - code must not assume twin's machine: no hardcoded paths, install from requirements.txt, start from a fresh clone
 - pods can disappear. save checkpoints to a persistent volume, make training resumable, copy the final checkpoint off, then shut the pod down so it stops billing
@@ -79,7 +79,8 @@ notes:
 - the dev slice will overfit fast. that's expected and proves the loop works
 - BPE: merges are learned from the first 10 MiB of train (5 seconds). we planned a 50MB sample, but going from 5 to 10 MiB only saved 0.2% of the tokens. dev and full use the same 10 MiB, so they get the same tokenizer
 - ids: 0 = `<|endoftext|>`, 1 = unknown (only the char tokenizer uses it), 2 to 257 = raw bytes, 258 to 4095 = merges
-- scale: full V2 is roughly 565M tokens at vocab 4096 (3.95 characters per token, ~1.1GB as uint16). ~20 tokens/param means 7M params wants ~140M tokens, so one epoch is plenty, no repeats. at the speed measured in PR 5 (181 ms per step of 64x256 tokens) that is about 1.5 to 2 hours on the 4060 Ti
+- scale: full V2 is 563,281,991 tokens at vocab 4096 (1.1GB as uint16) and 2,717,699 stories. ~20 tokens/param means 7M params wants ~140M tokens, so one pass is plenty. `python train.py --full` does exactly one pass, 34,380 steps, about 1h40 on the 4060 Ti with bf16 (18% faster than fp32, same loss)
+- tried and skipped: computing all heads in one matrix (only 6% faster, harder to read), torch.compile (didn't run on twin's pc, needs python's dev headers)
 - twin's GPUs are separate cards (16GB + 6GB), not one pool. one run per card; the 2060 can run a second experiment in parallel
 
 ## PR order
@@ -93,8 +94,9 @@ notes:
 | 4       | full model + loss                                    | merged, waiting for a human to call it finished |
 | 5       | training loop                                        | merged, waiting for a human to call it finished |
 | 6       | sampling / talk.py (lives in the Amethyst repo)      | merged, waiting for a human to call it finished |
-| 7       | byte-level BPE tokenizer from scratch                | attempted, not finished |
-| 8       | full run (bf16, maybe torch.compile)                 | not started |
+| 7       | byte-level BPE tokenizer from scratch                | merged, waiting for a human to call it finished |
+| 8       | full run (bf16, no torch.compile)                    | attempted, not finished |
+| 9       | ESP32-S3 build: int8 export + C++ engine             | not started |
 | later   | Q/A or chat finetune (TinyStories-Instruct first)    | long-term   |
 
 statuses: "not started", "attempted, not finished", "finished". only mark something finished after a human says it is. never assume.
@@ -105,7 +107,7 @@ statuses: "not started", "attempted, not finished", "finished". only mark someth
 
 ## open decisions
 
-- running Radium on an ESP32 (twin's idea, not planned yet)
+- where the ESP32-S3 code lives (this repo or its own). target: 16MB flash, 8MB PSRAM, int8 weights (about 6.9MB), try 4 bit only if int8 is too slow
 - Uranium, a second, bigger model after this one (heavier element = bigger model): same code, trained on normal english, then on example conversations. RunPod GPU idea: RTX 5090
 - who takes which PR. suggestion: alternate PRs, and the person who didn't write one explains it back before merge
 

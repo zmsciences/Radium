@@ -26,6 +26,8 @@ def make_data(folder):
     ids = np.array(tok.encode(text), dtype=np.uint16)
     ids.tofile(os.path.join(folder, "train_dev.bin"))
     ids.tofile(os.path.join(folder, "val_dev.bin"))
+    ids.tofile(os.path.join(folder, "train.bin"))
+    ids.tofile(os.path.join(folder, "val.bin"))
     dataset.DATA_DIR = folder
 
 
@@ -84,6 +86,16 @@ def test_learns_and_saves(tmp):
     tokenizer.save(right, path)
 
 
+def test_full_is_one_pass(tmp):
+    n = len(dataset.load_tokens("train"))
+    ckpt = run(os.path.join(tmp, "full"), "--full")
+    assert ckpt["step"] == n // (8 * 16)  # batch 8, ctx 16
+
+
+def test_bf16():
+    assert not train.use_bf16("cpu") and not train.use_bf16("mps")
+
+
 def test_resume_is_exact(tmp):
     """a run that dies at step 10 and gets resumed has to end with the same weights as one that never died."""
     a, b = os.path.join(tmp, "whole"), os.path.join(tmp, "killed")
@@ -112,8 +124,10 @@ def test_resume_is_exact(tmp):
 
 if __name__ == "__main__":
     test_lr()
+    test_bf16()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         make_data(tmp)
         test_learns_and_saves(tmp)
+        test_full_is_one_pass(tmp)
         test_resume_is_exact(tmp)
     print("all good")

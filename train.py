@@ -1,7 +1,8 @@
 """
 train.py: the training loop. this is where the random weights turn into something useful.
 
-    python train.py              start a new run
+    python train.py              start a new run on the dev slice, a few minutes
+    python train.py --full       the real one: every story once, about 1 hour 40 on an RTX 4060 Ti
     python train.py --resume     continue from the last checkpoint
     ctrl+c                       finish the current step, save, and quit
 
@@ -20,6 +21,7 @@ shapes: B = batch size, T = context length
 """
 
 import argparse
+import contextlib
 import math
 import os
 import signal
@@ -39,17 +41,14 @@ EVAL_BATCHES = 20
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description="train Radium")
-    # 1000 is enough for the dev slice, it only has about 160 steps worth of new text.
-    # the full set needs a lot more
-    p.add_argument("--steps", type=int, default=1000, help="total training steps")
+    p.add_argument("--full", action="store_true", help="train on the full set instead of the dev slice")
+    p.add_argument("--steps", type=int, default=None, help="default: 1000, or one pass over the data with --full")
     p.add_argument("--batch", type=int, default=64, help="windows per step (B)")
     p.add_argument("--lr", type=float, default=1e-3, help="peak learning rate, the size of each nudge")
     p.add_argument("--warmup", type=int, default=100, help="steps to ramp up to the peak learning rate")
-    p.add_argument("--eval-every", type=int, default=250, help="measure val loss and save every N steps")
+    p.add_argument("--eval-every", type=int, default=None, help="measure and save every N steps. default: 250, --full: 500")
     p.add_argument("--seed", type=int, default=0)
     p.add_argument("--device", default=None, help="cuda, mps or cpu. default: best available")
-    p.add_argument("--train-data", default="train_dev", help="data/<name>.bin to learn from")
-    p.add_argument("--val-data", default="val_dev", help="data/<name>.bin to test on")
     p.add_argument("--out", default=os.path.join(ROOT, "checkpoints"), help="folder for latest.pt")
     p.add_argument("--resume", action="store_true", help="continue from latest.pt")
     p.add_argument("--overwrite", action="store_true", help="start over and replace latest.pt")
@@ -59,6 +58,15 @@ def parse_args(argv=None):
     p.add_argument("--n-heads", type=int, default=Config.n_heads)
     p.add_argument("--n-layers", type=int, default=Config.n_layers)
     return p.parse_args(argv)
+
+
+def use_bf16(device):
+    """can this device do fast math with bf16, a 16 bit float?
+
+    bf16 keeps the 8 exponent bits of a normal float but only 7 of the 23 fraction bits. so it
+    covers the same range, just less precisely, and the gpu gets through it faster. the weights
+    themselves stay normal 32 bit floats, because the tiny nudges would get rounded away."""
+    return device.startswith("cuda") and torch.cuda.is_bf16_supported(including_emulation=False)
 
 
 def lr_at(step, steps, peak, warmup):
@@ -116,8 +124,9 @@ def train(args):
 
     torch.manual_seed(args.seed)  # same seed = same starting weights
     tok = tokenizer.load(os.path.join(dataset.DATA_DIR, "tokenizer.json"))
-    train_data = dataset.load_tokens(args.train_data)
-    val_data = dataset.load_tokens(args.val_data)
+    suffix = "" if args.full else "_dev"
+    train_data = dataset.load_tokens(f"train{suffix}")  # (N,)
+    val_data = dataset.load_tokens(f"val{suffix}")
 
     ckpt = None
     if args.resume:
@@ -139,11 +148,19 @@ def train(args):
         model.load_state_dict(ckpt["model"])
         opt.load_state_dict(ckpt["optimizer"])
         start = ckpt["step"]
-    if start >= args.steps:
+
+    # one step reads B*T tokens, so N / (B*T) steps read as many tokens as the whole file has
+    one_pass = max(1, len(train_data) // (args.batch * config.ctx))
+    steps = args.steps or (one_pass if args.full else 1000)
+    eval_every = args.eval_every or (500 if args.full else 250)
+    bf16 = use_bf16(device)
+    # autocast = do the big matrix multiplies in bf16. nullcontext = do nothing special
+    fast_math = torch.autocast("cuda", torch.bfloat16) if bf16 else contextlib.nullcontext()
+    if start >= steps:
         raise SystemExit(f"already at step {start}. use a bigger --steps to train more")
 
     n_params = sum(p.numel() for p in model.parameters())
-    print(f"{n_params:,} weights on {device}, steps {start} to {args.steps}, saving to {path}")
+    print(f"{n_params:,} weights on {device}{' with bf16' if bf16 else ''}, steps {start} to {steps}, saving to {path}")
     if start == 0:
         print(f"step     0 | val {estimate_loss(model, val_data, args.batch, device):.3f} (untrained)")
 
@@ -161,16 +178,18 @@ def train(args):
     t0 = time.time()
     gen = torch.Generator()
     try:
-        for step in range(start, args.steps):
+        for step in range(start, steps):
             for group in opt.param_groups:
-                group["lr"] = lr_at(step, args.steps, args.lr, args.warmup)
+                group["lr"] = lr_at(step, steps, args.lr, args.warmup)
 
             # the batch only depends on seed and step, so a resumed run sees the same batches
             # it would have seen without the interruption
             gen.manual_seed(args.seed * 1_000_000_007 + step)
             x, y = dataset.get_batch(train_data, args.batch, config.ctx, device, gen)  # (B, T) each
 
-            _, loss = model(x, y)  # 1. guess. loss is one number
+            # 1. guess. loss is one number
+            with fast_math:
+                _, loss = model(x, y)
             opt.zero_grad()  # gradients add up by default, so clear the ones from last step
             loss.backward()  # 2. blame. fills p.grad for every weight, same shape as the weight
             # if all gradients together are longer than 1.0, shrink them. one weird batch can't wreck the model
@@ -178,13 +197,13 @@ def train(args):
             opt.step()  # 3. nudge
 
             done = step + 1
-            if done % args.eval_every == 0 or done == args.steps or stop:
+            if done % eval_every == 0 or done == steps or stop:
                 train_loss = estimate_loss(model, train_data, args.batch, device)
                 val_loss = estimate_loss(model, val_data, args.batch, device)
                 if not math.isfinite(train_loss + val_loss):
                     raise SystemExit("loss is nan or inf, stopping without saving. try a lower --lr")
                 save_checkpoint(path, model, opt, tok, done, train_loss, val_loss)
-                left = (time.time() - t0) / (done - start) * (args.steps - done)
+                left = (time.time() - t0) / (done - start) * (steps - done)
                 print(f"step {done:5d} | train {train_loss:.3f} | val {val_loss:.3f} | {left / 60:.1f} min left", flush=True)
             if stop:
                 print("saved. continue with the same command plus --resume (and without --overwrite)")

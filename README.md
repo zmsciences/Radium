@@ -47,6 +47,12 @@ python train.py                  # about 4 minutes on an RTX 4060 Ti
 python train.py --resume         # continue after a stop
 ```
 
+the real run, on every story (needs `download_data.py --full` and `prepare_data.py --full`):
+
+```sh
+python train.py --full           # about 1 hour 40 on an RTX 4060 Ti
+```
+
 ctrl+c saves before it quits. the result goes to `checkpoints/latest.pt`. "val" is the number to watch: how wrong the model is on stories it never trained on. lower is better, about 8.3 means it's guessing blindly.
 
 no GPU? train a smaller one:
