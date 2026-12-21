@@ -20,7 +20,7 @@ expectations: v1 will sound like a toddler reading a script badly, and that's fi
 
 ## contributors
 
-- twin: main pc is void linux with an RTX 4060 Ti 16GB, which is what the full training runs happen on.
+- twin: main pc is void linux with an RTX 4060 Ti 16GB, used for development and short test runs. full training runs happen on RunPod (see below).
 - mason (he/him): currently uses Codex, not Claude, so don't assume any Claude-specific tooling (CLAUDE.md, MCP servers, memory) on his side. hardware unknown (laptop or pc), assume no GPU.
 - this file is the shared context for every agent on the project (Claude Code, Codex, whatever), so keep it up to date (see "keeping this file current").
 
@@ -36,6 +36,14 @@ expectations: v1 will sound like a toddler reading a script badly, and that's fi
 - allowed "basic ops": nn.Linear, nn.Embedding, F.cross_entropy, normal torch tensor ops. not allowed: nn.Transformer, nn.MultiheadAttention, F.scaled_dot_product_attention, anything from huggingface. if unsure, ask before using it
 - everything through PR 6 must run on CPU with the 10MB dev slice, so mason can test without a GPU. device is picked automatically: cuda, then mps, then cpu. never hardcode `.cuda()`
 - rough memory: weights are ~26MB in fp32, but training (grads + AdamW state + activations + torch itself) needs a few hundred MB to ~1-2GB of RAM depending on batch size. fine on any normal laptop, just slow on CPU
+
+## where training runs (2026-12-20)
+
+- the full run (PR 8) happens on a rented RunPod GPU. pick: 1x RTX 4090 (24GB), $0.89/hr on runpod.io/pricing on 2026-12-20. one GPU only, the model is far too small to need more
+- everything before that (dev slice, debugging) runs locally, so we don't pay for a server while fixing bugs
+- code must not assume twin's machine: no hardcoded paths, install from requirements.txt, start from a fresh clone
+- pods can disappear. save checkpoints to a persistent volume, make training resumable, copy the final checkpoint off, then shut the pod down so it stops billing
+- never commit API keys, SSH keys or anything else from RunPod
 
 ## training data + pipeline
 
@@ -70,15 +78,15 @@ notes:
 - sanity check: loss at init should be about ln(V) (~8.3 for V=4096). if not, something is broken
 - the dev slice will overfit fast. that's expected and proves the loop works
 - BPE (PR 7): train merges on a ~50MB sample, not the full 2GB (pure python would take forever). then encode the full set once (slow in python, possible C side quest)
-- scale: full V2 is roughly 500-600M tokens at vocab 4096 (~1.2GB as uint16). ~20 tokens/param means 7M params wants ~140M tokens, so one epoch is plenty, no repeats. ballpark one hour or two on the 4060 Ti
+- scale: full V2 is roughly 500-600M tokens at vocab 4096 (~1.2GB as uint16). ~20 tokens/param means 7M params wants ~140M tokens, so one epoch is plenty, no repeats. ballpark one hour or two on the 4060 Ti, less on a 4090 (rough estimate, measure it in PR 5)
 - twin's GPUs are separate cards (16GB + 6GB), not one pool. one run per card; the 2060 can run a second experiment in parallel
 
 ## PR order
 
 | #       | PR                                                   | status      |
 | ------- | ---------------------------------------------------- | ----------- |
-| 0       | scaffold + data download script                      | attempted, not finished |
-| 1       | char-level tokenizer + get_batch                     | not started |
+| 0       | scaffold + data download script                      | merged, waiting for a human to call it finished |
+| 1       | char-level tokenizer + get_batch                     | attempted, not finished |
 | 2       | single-head causal self-attention                    | not started |
 | 3       | Block (multi-head attn + MLP + LayerNorm + residual) | not started |
 | 4       | full model + loss                                    | not started |

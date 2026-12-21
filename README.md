@@ -25,4 +25,9 @@ python download_data.py          # dev slice: ~10MB train + ~1MB val, enough for
 python download_data.py --full   # full set: 2.23GB train + 22.5MB val (only needed for the final run)
 ```
 
-files land in `data/raw/`, which is gitignored.
+files land in `data/raw/`, which is gitignored. then turn the dev slice into token ids:
+
+```sh
+python prepare_data.py           # writes data/train_dev.bin, data/val_dev.bin, data/tokenizer.json
+python test_data.py              # quick checks, prints "all good"
+```
