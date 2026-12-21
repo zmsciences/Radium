@@ -8,10 +8,12 @@ import math
 
 import torch
 
-from model import MLP, Block, Head, LayerNorm, MultiHeadAttention
+from model import GPT, MLP, Block, Config, Head, LayerNorm, MultiHeadAttention
 
 B, T, C, H, CTX = 2, 6, 16, 8, 10
 N_HEADS = 4
+V = 20
+TINY = Config(vocab_size=V, ctx=CTX, d_model=C, n_heads=N_HEADS, n_layers=2)
 
 
 def test_shapes_and_weights():
@@ -115,6 +117,59 @@ def test_block():
     assert torch.equal(block(x1), x1)
 
 
+def test_gpt():
+    model = GPT(TINY)
+    idx = torch.randint(0, V, (B, T))
+    y = torch.randint(0, V, (B, T))
+    logits, loss = model(idx, y)
+    assert logits.shape == (B, T, V) and loss.shape == ()
+    assert model(idx)[1] is None  # no targets, no loss
+
+    # an untrained model should be clueless: every token gets about 1/V, so loss is about ln(V)
+    assert abs(loss.item() - math.log(V)) < 0.2
+
+    # the loss, done by hand: average of -log(probability given to the right token)
+    probs = torch.softmax(logits, dim=-1)  # (B, T, V)
+    by_hand = [-math.log(probs[b, t, y[b, t]].item()) for b in range(B) for t in range(T)]
+    assert abs(loss.item() - sum(by_hand) / len(by_hand)) < 1e-4
+
+    # no peeking through the full stack
+    idx2 = idx.clone()
+    idx2[:, 4:] = (idx[:, 4:] + 1) % V
+    assert torch.allclose(logits[:, :4], model(idx2)[0][:, :4], atol=1e-5)
+
+    # but looking back has to work: changing the first token changes the guess at the last one
+    idx3 = idx.clone()
+    idx3[:, 0] = (idx[:, 0] + 1) % V
+    assert not torch.allclose(logits[:, -1], model(idx3)[0][:, -1], atol=1e-5)
+
+    # position matters: the same token repeated still gives different output at each spot
+    same = model(torch.zeros(1, T, dtype=torch.int64))[0]  # (1, T, V)
+    assert not torch.allclose(same[0, 0], same[0, 1], atol=1e-4)
+
+
+def test_gpt_size():
+    """the target config from AGENTS.md has to land at 6-7M parameters."""
+    n = sum(p.numel() for p in GPT(Config(vocab_size=4096)).parameters())
+    assert 6_000_000 < n < 7_000_000, n
+
+
+def test_gpt_can_learn():
+    """let a tiny model see one batch over and over. it should memorize it.
+    if it can't even do that, something is wired wrong."""
+    model = GPT(TINY)
+    x = torch.randint(0, V, (4, T + 1))
+    idx, y = x[:, :-1].contiguous(), x[:, 1:].contiguous()  # (4, T) each
+    opt = torch.optim.AdamW(model.parameters(), lr=1e-2)
+    for _ in range(150):
+        loss = model(idx, y)[1]
+        opt.zero_grad()
+        loss.backward()
+        opt.step()
+    # can't reach 0: the first token of a window has nothing before it to go on
+    assert loss.item() < 0.6, loss.item()
+
+
 if __name__ == "__main__":
     torch.manual_seed(0)
     test_shapes_and_weights()
@@ -124,4 +179,7 @@ if __name__ == "__main__":
     test_mlp()
     test_layer_norm()
     test_block()
+    test_gpt()
+    test_gpt_size()
+    test_gpt_can_learn()
     print("all good")

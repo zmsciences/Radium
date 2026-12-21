@@ -1,13 +1,15 @@
 """
-model.py: the model itself, built up one PR at a time.
+model.py: the whole model. token ids go in, a guess for the next token comes out.
 
-so far: Head -> MultiHeadAttention -> Block. PR 4 stacks blocks into the full model.
+read it top to bottom: Head -> MultiHeadAttention -> MLP -> LayerNorm -> Block -> GPT
 
 shapes: B = batch, T = tokens in the window, C = d_model (numbers per token),
-        H = head_size (numbers per token inside one head), H = C / n_heads
+        H = head_size (numbers per token inside one head), H = C / n_heads,
+        V = vocab size (how many different tokens exist)
 """
 
 import math
+from dataclasses import dataclass
 
 import torch
 import torch.nn as nn
@@ -145,3 +147,59 @@ class Block(nn.Module):
         x = x + self.attn(self.norm1(x))  # (B, T, C)  tokens share information
         x = x + self.mlp(self.norm2(x))  # (B, T, C)  each token processes what it got
         return x
+
+
+@dataclass
+class Config:
+    """every size in the model. vocab_size comes from the tokenizer, the rest is our target config."""
+
+    vocab_size: int  # V
+    ctx: int = 256  # longest window the model can see (max T)
+    d_model: int = 256  # C
+    n_heads: int = 8
+    n_layers: int = 6
+
+
+class GPT(nn.Module):
+    """the full model: ids -> vectors -> blocks -> one score per possible next token."""
+
+    def __init__(self, config):
+        super().__init__()
+        self.config = config
+        c = config
+        # two lookup tables, like float table[V][C]. row i is the vector for token i.
+        self.tok_emb = nn.Embedding(c.vocab_size, c.d_model)  # which token is it
+        # attention by itself can't tell what order earlier tokens came in, so position gets a vector too
+        self.pos_emb = nn.Embedding(c.ctx, c.d_model)  # where in the window is it
+        self.blocks = nn.ModuleList([Block(c.d_model, c.n_heads, c.ctx) for _ in range(c.n_layers)])
+        self.norm = LayerNorm(c.d_model)
+        self.to_logits = nn.Linear(c.d_model, c.vocab_size, bias=False)
+
+        # start with small random weights. then all scores start close to 0, so the untrained
+        # model thinks every token is about equally likely instead of being confidently wrong
+        for m in self.modules():
+            if isinstance(m, (nn.Linear, nn.Embedding)):
+                nn.init.normal_(m.weight, mean=0.0, std=0.02)
+
+    def forward(self, idx, targets=None):
+        """idx: (B, T) token ids, targets: (B, T) the correct next tokens (y from get_batch).
+
+        returns logits (B, T, V) and the loss (one number, or None without targets).
+        logits[b, t, i] = score for "token i comes after position t". higher = more likely."""
+        B, T = idx.shape
+        assert T <= self.config.ctx, f"window of {T} tokens is longer than ctx={self.config.ctx}"
+
+        pos = torch.arange(T, device=idx.device)  # (T,)  0, 1, 2, ...
+        x = self.tok_emb(idx) + self.pos_emb(pos)  # (B, T, C) + (T, C) -> (B, T, C)
+        for block in self.blocks:
+            x = block(x)  # (B, T, C)
+        logits = self.to_logits(self.norm(x))  # (B, T, C) -> (B, T, V)
+
+        if targets is None:
+            return logits, None
+
+        # cross entropy: softmax the scores into probabilities, then loss = -log(probability of
+        # the right token), averaged over all B*T guesses. sure and right = near 0, sure and wrong = big
+        V = logits.shape[-1]
+        loss = F.cross_entropy(logits.view(B * T, V), targets.view(B * T))  # scalar
+        return logits, loss

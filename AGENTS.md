@@ -88,8 +88,8 @@ notes:
 | 0       | scaffold + data download script                      | merged, waiting for a human to call it finished |
 | 1       | char-level tokenizer + get_batch                     | merged, waiting for a human to call it finished |
 | 2       | single-head causal self-attention                    | merged, waiting for a human to call it finished |
-| 3       | Block (multi-head attn + MLP + LayerNorm + residual) | attempted, not finished |
-| 4       | full model + loss                                    | not started |
+| 3       | Block (multi-head attn + MLP + LayerNorm + residual) | merged, waiting for a human to call it finished |
+| 4       | full model + loss                                    | attempted, not finished |
 | 5       | training loop                                        | not started |
 | 6       | sampling / talk.py                                   | not started |
 | 7       | byte-level BPE tokenizer from scratch                | not started |
