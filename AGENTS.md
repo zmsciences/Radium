@@ -86,8 +86,8 @@ notes:
 | #       | PR                                                   | status      |
 | ------- | ---------------------------------------------------- | ----------- |
 | 0       | scaffold + data download script                      | merged, waiting for a human to call it finished |
-| 1       | char-level tokenizer + get_batch                     | attempted, not finished |
-| 2       | single-head causal self-attention                    | not started |
+| 1       | char-level tokenizer + get_batch                     | merged, waiting for a human to call it finished |
+| 2       | single-head causal self-attention                    | attempted, not finished |
 | 3       | Block (multi-head attn + MLP + LayerNorm + residual) | not started |
 | 4       | full model + loss                                    | not started |
 | 5       | training loop                                        | not started |
