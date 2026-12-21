@@ -1,16 +1,17 @@
 """
 model.py: the model itself, built up one PR at a time.
 
-so far: one causal self-attention head.
+so far: Head -> MultiHeadAttention -> Block. PR 4 stacks blocks into the full model.
 
 shapes: B = batch, T = tokens in the window, C = d_model (numbers per token),
-        H = head_size (numbers per token inside this head)
+        H = head_size (numbers per token inside one head), H = C / n_heads
 """
 
 import math
 
 import torch
 import torch.nn as nn
+import torch.nn.functional as F
 
 
 class Head(nn.Module):
@@ -65,3 +66,82 @@ class Head(nn.Module):
         weights = self.attention_weights(x)  # (B, T, T)
         v = self.value(x)  # (B, T, H)
         return weights @ v  # (B, T, T) @ (B, T, H) -> (B, T, H)
+
+
+class MultiHeadAttention(nn.Module):
+    """several heads side by side, each free to look for something different.
+
+    with C=256 and 8 heads, each head works with H=32 numbers per token. gluing the
+    8 results together gives 256 again."""
+
+    def __init__(self, d_model, n_heads, ctx):
+        super().__init__()
+        assert d_model % n_heads == 0, "d_model has to split evenly between the heads"
+        head_size = d_model // n_heads
+        self.heads = nn.ModuleList([Head(d_model, head_size, ctx) for _ in range(n_heads)])
+        # after gluing, numbers 0..31 only know about head 0, 32..63 only about head 1, etc.
+        # this matrix mixes them
+        self.proj = nn.Linear(d_model, d_model, bias=False)
+
+    def forward(self, x):
+        """x: (B, T, C) -> (B, T, C)"""
+        out = torch.cat([head(x) for head in self.heads], dim=-1)  # n_heads * (B, T, H) -> (B, T, C)
+        return self.proj(out)  # (B, T, C)
+
+
+class MLP(nn.Module):
+    """processes each token on its own. attention gathers information, this works on it.
+
+    no token sees another one here, that only happens in attention."""
+
+    def __init__(self, d_model):
+        super().__init__()
+        self.up = nn.Linear(d_model, 4 * d_model, bias=False)  # 4x wider = more room to work
+        self.down = nn.Linear(4 * d_model, d_model, bias=False)
+
+    def forward(self, x):
+        """x: (B, T, C) -> (B, T, C)"""
+        x = self.up(x)  # (B, T, 4C)
+        # gelu is roughly max(0, x) with a smooth corner. without something non-linear here,
+        # up and down would collapse into one single matrix
+        x = F.gelu(x)  # (B, T, 4C)
+        return self.down(x)  # (B, T, C)
+
+
+class LayerNorm(nn.Module):
+    """rescales each token's C numbers to average 0 and spread 1, so values don't blow up
+    or fade away as they go through many layers."""
+
+    def __init__(self, d_model, eps=1e-5):
+        super().__init__()
+        self.scale = nn.Parameter(torch.ones(d_model))  # (C,)  learned, starts as "do nothing"
+        self.shift = nn.Parameter(torch.zeros(d_model))  # (C,)  same
+        self.eps = eps  # avoids dividing by 0 when all C numbers are equal
+
+    def forward(self, x):
+        """x: (B, T, C) -> (B, T, C)"""
+        mean = x.mean(dim=-1, keepdim=True)  # (B, T, 1)
+        var = x.var(dim=-1, keepdim=True, unbiased=False)  # (B, T, 1)
+        x = (x - mean) / torch.sqrt(var + self.eps)  # (B, T, C)
+        return x * self.scale + self.shift  # (B, T, C)
+
+
+class Block(nn.Module):
+    """one layer of the transformer: attention, then MLP.
+
+    x = x + something is called a residual connection. each part only ADDS a correction to x,
+    like `x[i] += delta[i]`, it never replaces x. in training, gradients can flow straight back
+    through that +, which is what makes deep stacks trainable."""
+
+    def __init__(self, d_model, n_heads, ctx):
+        super().__init__()
+        self.norm1 = LayerNorm(d_model)
+        self.attn = MultiHeadAttention(d_model, n_heads, ctx)
+        self.norm2 = LayerNorm(d_model)
+        self.mlp = MLP(d_model)
+
+    def forward(self, x):
+        """x: (B, T, C) -> (B, T, C). same shape in and out, so blocks can be stacked."""
+        x = x + self.attn(self.norm1(x))  # (B, T, C)  tokens share information
+        x = x + self.mlp(self.norm2(x))  # (B, T, C)  each token processes what it got
+        return x

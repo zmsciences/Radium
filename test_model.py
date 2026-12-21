@@ -8,9 +8,10 @@ import math
 
 import torch
 
-from model import Head
+from model import MLP, Block, Head, LayerNorm, MultiHeadAttention
 
 B, T, C, H, CTX = 2, 6, 16, 8, 10
+N_HEADS = 4
 
 
 def test_shapes_and_weights():
@@ -62,9 +63,65 @@ def test_matches_plain_loops():
     assert torch.allclose(head(x), expected, atol=1e-5)
 
 
+def test_multi_head():
+    mha = MultiHeadAttention(C, N_HEADS, CTX)
+    x = torch.randn(B, T, C)
+    assert mha(x).shape == (B, T, C)
+
+    # with proj set to "do nothing", head i's output has to sit in its own slice
+    with torch.no_grad():
+        mha.proj.weight.copy_(torch.eye(C))
+    size = C // N_HEADS
+    for i, head in enumerate(mha.heads):
+        assert torch.allclose(mha(x)[:, :, i * size : (i + 1) * size], head(x), atol=1e-6)
+
+
+def test_mlp():
+    mlp = MLP(C)
+    x = torch.randn(B, T, C)
+    assert mlp(x).shape == (B, T, C)
+    # tokens don't interact: running token 3 alone gives the same answer
+    assert torch.allclose(mlp(x)[:, 3], mlp(x[:, 3:4])[:, 0], atol=1e-6)
+    # not linear: doubling the input doesn't just double the output
+    assert not torch.allclose(mlp(2 * x), 2 * mlp(x), atol=1e-3)
+
+
+def test_layer_norm():
+    x = torch.randn(B, T, C) * 50 + 7  # badly scaled on purpose
+    out = LayerNorm(C)(x)
+    assert torch.allclose(out.mean(dim=-1), torch.zeros(B, T), atol=1e-5)
+    assert torch.allclose(out.std(dim=-1, unbiased=False), torch.ones(B, T), atol=1e-3)
+    assert LayerNorm(C)(torch.ones(B, T, C)).isfinite().all()  # all equal, no divide by 0
+
+
+def test_block():
+    block = Block(C, N_HEADS, CTX)
+    x1 = torch.randn(B, T, C)
+    assert block(x1).shape == (B, T, C)
+
+    # still no peeking with everything put together
+    x2 = x1.clone()
+    x2[:, 4:] = torch.randn(B, 2, C)
+    assert torch.allclose(block(x1)[:, :4], block(x2)[:, :4], atol=1e-6)
+
+    # every weight gets a gradient, so nothing is disconnected
+    block(x1).pow(2).sum().backward()
+    assert all(p.grad is not None and p.grad.abs().sum() > 0 for p in block.parameters())
+
+    # if attention and MLP add nothing, x passes through untouched (that's the residual)
+    with torch.no_grad():
+        block.attn.proj.weight.zero_()
+        block.mlp.down.weight.zero_()
+    assert torch.equal(block(x1), x1)
+
+
 if __name__ == "__main__":
     torch.manual_seed(0)
     test_shapes_and_weights()
     test_no_peeking()
     test_matches_plain_loops()
+    test_multi_head()
+    test_mlp()
+    test_layer_norm()
+    test_block()
     print("all good")
