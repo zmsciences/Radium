@@ -29,8 +29,8 @@ from dataclasses import asdict
 import torch
 
 import dataset
+import tokenizer
 from model import GPT, Config
-from tokenizer import CharTokenizer
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 FORMAT_VERSION = 1  # Amethyst reads these files too. bump this if the layout changes
@@ -39,7 +39,9 @@ EVAL_BATCHES = 20
 
 def parse_args(argv=None):
     p = argparse.ArgumentParser(description="train Radium")
-    p.add_argument("--steps", type=int, default=3000, help="total training steps")
+    # 1000 is enough for the dev slice, it only has about 160 steps worth of new text.
+    # the full set needs a lot more
+    p.add_argument("--steps", type=int, default=1000, help="total training steps")
     p.add_argument("--batch", type=int, default=64, help="windows per step (B)")
     p.add_argument("--lr", type=float, default=1e-3, help="peak learning rate, the size of each nudge")
     p.add_argument("--warmup", type=int, default=100, help="steps to ramp up to the peak learning rate")
@@ -90,7 +92,7 @@ def save_checkpoint(path, model, opt, tok, step, train_loss, val_loss):
             "format_version": FORMAT_VERSION,
             "config": asdict(model.config),
             "model": model.state_dict(),
-            "tokenizer": {"type": "char", "chars": tok.itos[2:]},  # without the two special tokens
+            "tokenizer": tok.spec(),
             "step": step,
             "train_loss": train_loss,
             "val_loss": val_loss,
@@ -113,7 +115,7 @@ def train(args):
     os.makedirs(args.out, exist_ok=True)
 
     torch.manual_seed(args.seed)  # same seed = same starting weights
-    tok = CharTokenizer.load(os.path.join(dataset.DATA_DIR, "tokenizer.json"))
+    tok = tokenizer.load(os.path.join(dataset.DATA_DIR, "tokenizer.json"))
     train_data = dataset.load_tokens(args.train_data)
     val_data = dataset.load_tokens(args.val_data)
 
@@ -122,8 +124,8 @@ def train(args):
         ckpt = torch.load(path, map_location="cpu", weights_only=True)
         if ckpt["format_version"] != FORMAT_VERSION:
             raise SystemExit(f"{path} has format {ckpt['format_version']}, this code needs {FORMAT_VERSION}")
-        if ckpt["tokenizer"] != {"type": "char", "chars": tok.itos[2:]}:
-            raise SystemExit("this checkpoint was trained with a different tokenizer, its ids mean other characters")
+        if ckpt["tokenizer"] != tok.spec():
+            raise SystemExit("this checkpoint was trained with a different tokenizer, its ids mean other things")
         config = Config(**ckpt["config"])
     else:
         config = Config(tok.vocab_size, args.ctx, args.d_model, args.n_heads, args.n_layers)

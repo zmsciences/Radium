@@ -11,9 +11,9 @@ import numpy as np
 import torch
 
 import dataset
+import tokenizer
 import train
 from model import GPT, Config
-from tokenizer import CharTokenizer
 
 TINY = "--device cpu --batch 8 --ctx 16 --d-model 32 --n-heads 2 --n-layers 1 --warmup 5".split()
 
@@ -21,8 +21,8 @@ TINY = "--device cpu --batch 8 --ctx 16 --d-model 32 --n-heads 2 --n-layers 1 --
 def make_data(folder):
     """a very predictable text, so even a tiny model learns it fast."""
     text = "the cat sat on the mat. " * 200
-    tok = CharTokenizer.from_text(text)
-    tok.save(os.path.join(folder, "tokenizer.json"))
+    tok = tokenizer.BPETokenizer.train(text, vocab_size=266)
+    tokenizer.save(tok, os.path.join(folder, "tokenizer.json"))
     ids = np.array(tok.encode(text), dtype=np.uint16)
     ids.tofile(os.path.join(folder, "train_dev.bin"))
     ids.tofile(os.path.join(folder, "val_dev.bin"))
@@ -56,15 +56,15 @@ def test_lr():
 def test_learns_and_saves(tmp):
     out = os.path.join(tmp, "a")
     ckpt = run(out, "--steps", "150", "--eval-every", "50", "--lr", "1e-2")
-    assert ckpt["val_loss"] < 0.5, ckpt["val_loss"]  # clueless would be about 2.6
+    assert ckpt["val_loss"] < 0.5, ckpt["val_loss"]  # clueless would be about 5.6
     assert os.listdir(out) == ["latest.pt"]  # no .part left behind
 
     # exactly what Amethyst expects
     assert set(ckpt) == {
         "format_version", "config", "model", "tokenizer", "step", "train_loss", "val_loss", "optimizer",
     }  # fmt: skip
-    assert ckpt["format_version"] == 1 and ckpt["step"] == 150 and ckpt["tokenizer"]["type"] == "char"
-    tok = CharTokenizer(ckpt["tokenizer"]["chars"])
+    assert ckpt["format_version"] == 1 and ckpt["step"] == 150
+    tok = tokenizer.from_spec(ckpt["tokenizer"])
     model = GPT(Config(**ckpt["config"]))
     model.load_state_dict(ckpt["model"])
     # and the loaded model really is the trained one
@@ -75,6 +75,13 @@ def test_learns_and_saves(tmp):
     assert fails(out, "--steps", "5")
     assert fails(out, "--steps", "150", "--resume")  # already done
     assert load(out)["step"] == 150
+
+    # resuming with another tokenizer would silently train on nonsense, so it has to refuse
+    path = os.path.join(dataset.DATA_DIR, "tokenizer.json")
+    right = tokenizer.load(path)
+    tokenizer.save(tokenizer.CharTokenizer.from_text("abc"), path)
+    assert fails(out, "--steps", "200", "--resume")
+    tokenizer.save(right, path)
 
 
 def test_resume_is_exact(tmp):
