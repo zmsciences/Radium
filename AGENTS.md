@@ -104,7 +104,7 @@ statuses: "not started", "attempted, not finished", "finished". only mark someth
 
 ## open decisions
 
-- a second, bigger model after this one (name not picked yet): same code, trained on normal english, then on example conversations. RunPod GPU idea: RTX 5090
+- Uranium, a second, bigger model after this one (heavier element = bigger model): same code, trained on normal english, then on example conversations. RunPod GPU idea: RTX 5090
 - who takes which PR. suggestion: alternate PRs, and the person who didn't write one explains it back before merge
 
 ## writing style for project text
