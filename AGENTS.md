@@ -26,7 +26,7 @@ expectations: v1 will sound like a toddler reading a script badly, and that's fi
 
 ## repo
 
-- remote: https://github.com/zmsciences/radium (mason's). twin needs push access from mason before anything gets pushed.
+- remote: https://github.com/zmsciences/Radium (in mason's org, twin and mason are both org owners).
 - default branch is `master` (decided, don't rename it to `main`). PR branches merge into `master`.
 
 ## decided plan
@@ -77,7 +77,7 @@ notes:
 
 | #       | PR                                                   | status      |
 | ------- | ---------------------------------------------------- | ----------- |
-| 0       | scaffold + data download script                      | not started |
+| 0       | scaffold + data download script                      | attempted, not finished |
 | 1       | char-level tokenizer + get_batch                     | not started |
 | 2       | single-head causal self-attention                    | not started |
 | 3       | Block (multi-head attn + MLP + LayerNorm + residual) | not started |
@@ -92,7 +92,6 @@ statuses: "not started", "attempted, not finished", "finished". only mark someth
 
 ## open decisions
 
-- twin waiting on push access to zmsciences/radium from mason
 - who takes which PR. suggestion: alternate PRs, and the person who didn't write one explains it back before merge
 
 ## writing style for project text
