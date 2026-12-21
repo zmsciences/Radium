@@ -39,3 +39,20 @@ python test_data.py              # quick checks, prints "all good"
 ```sh
 python test_model.py
 ```
+
+## training
+
+```sh
+python train.py                  # about 10 minutes on an RTX 4060 Ti
+python train.py --resume         # continue after a stop
+```
+
+ctrl+c saves before it quits. the result goes to `checkpoints/latest.pt`. "val" is the number to watch: how wrong the model is on stories it never trained on. lower is better, about 4.4 means it's guessing blindly.
+
+no GPU? train a smaller one:
+
+```sh
+python train.py --d-model 128 --n-heads 4 --n-layers 3 --ctx 128 --batch 16
+```
+
+`python test_train.py` checks the training loop itself.

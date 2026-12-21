@@ -78,7 +78,7 @@ notes:
 - sanity check: loss at init should be about ln(V) (~8.3 for V=4096). if not, something is broken
 - the dev slice will overfit fast. that's expected and proves the loop works
 - BPE (PR 7): train merges on a ~50MB sample, not the full 2GB (pure python would take forever). then encode the full set once (slow in python, possible C side quest)
-- scale: full V2 is roughly 500-600M tokens at vocab 4096 (~1.2GB as uint16). ~20 tokens/param means 7M params wants ~140M tokens, so one epoch is plenty, no repeats. ballpark one hour or two on the 4060 Ti, less on a 4090 (rough estimate, measure it in PR 5)
+- scale: full V2 is roughly 500-600M tokens at vocab 4096 (~1.2GB as uint16). ~20 tokens/param means 7M params wants ~140M tokens, so one epoch is plenty, no repeats. at the speed measured in PR 5 (181 ms per step of 64x256 tokens) that is about 1.5 to 2 hours on the 4060 Ti
 - twin's GPUs are separate cards (16GB + 6GB), not one pool. one run per card; the 2060 can run a second experiment in parallel
 
 ## PR order
@@ -89,8 +89,8 @@ notes:
 | 1       | char-level tokenizer + get_batch                     | merged, waiting for a human to call it finished |
 | 2       | single-head causal self-attention                    | merged, waiting for a human to call it finished |
 | 3       | Block (multi-head attn + MLP + LayerNorm + residual) | merged, waiting for a human to call it finished |
-| 4       | full model + loss                                    | attempted, not finished |
-| 5       | training loop                                        | not started |
+| 4       | full model + loss                                    | merged, waiting for a human to call it finished |
+| 5       | training loop                                        | attempted, not finished |
 | 6       | sampling / talk.py                                   | not started |
 | 7       | byte-level BPE tokenizer from scratch                | not started |
 | 8       | full run (bf16, maybe torch.compile)                 | not started |
@@ -98,8 +98,13 @@ notes:
 
 statuses: "not started", "attempted, not finished", "finished". only mark something finished after a human says it is. never assume.
 
+## checkpoint format
+
+`checkpoints/latest.pt`, a torch.save of a dict: format_version, config, model, tokenizer, step, train_loss, val_loss, optimizer. it has to load with `weights_only=True`. Amethyst (the web UI, separate repo) reads it too, so bump `FORMAT_VERSION` in train.py and update Amethyst if the layout changes.
+
 ## open decisions
 
+- Uranium, a second, bigger model after this one (heavier element = bigger model): same code, trained on normal english, then on example conversations. RunPod GPU idea: RTX 5090
 - who takes which PR. suggestion: alternate PRs, and the person who didn't write one explains it back before merge
 
 ## writing style for project text
